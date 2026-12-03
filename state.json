@@ -1,23 +1,29 @@
 {
-  "cash_usd": 953.28,
+  "cash_usd": 690.9,
   "positions": {
     "TSLA": {
       "qty": 0.6294,
       "avg_cost": 413.9369,
       "entry_date": "2026-12-01",
-      "high_since_entry": 424.46
+      "high_since_entry": 426.09
     },
     "TSLL": {
       "qty": 21.9102,
       "avg_cost": 11.936,
       "entry_date": "2026-12-02",
-      "high_since_entry": 11.93
+      "high_since_entry": 12.01
     },
     "PLTR": {
       "qty": 1.4477,
       "avg_cost": 180.6403,
       "entry_date": "2026-12-02",
-      "high_since_entry": 180.55
+      "high_since_entry": 182.8
+    },
+    "LABU": {
+      "qty": 0.9686,
+      "avg_cost": 270.8854,
+      "entry_date": "2026-12-03",
+      "high_since_entry": 270.75
     }
   },
   "realized_pnl_usd": -52.58,
@@ -26,6 +32,6 @@
   "kill_switch": false,
   "created_at": "2026-09-17 22:26:48",
   "last_close_run": "2026-12-02",
-  "last_intraday_run": "2026-12-02",
+  "last_intraday_run": "2026-12-03",
   "consecutive_miss": 112
 }
