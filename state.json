@@ -7,6 +7,6 @@
   "kill_switch": false,
   "created_at": "2026-09-17 22:26:48",
   "last_close_run": "2026-12-15",
-  "last_intraday_run": "2026-12-15",
-  "consecutive_miss": 124
+  "last_intraday_run": "2026-12-16",
+  "consecutive_miss": 127
 }
