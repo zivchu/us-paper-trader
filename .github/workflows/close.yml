@@ -1,11 +1,10 @@
 name: close-trade
-# 美股收盘后记账：北京时间 04:00（= UTC 20:00 = 美东 16:00 收盘）周一至五
-# 职责：拉收盘价 → mark 记账 → 规则化归因 → 简化回测对比 → 渲染收益报告 → 开 GitHub Issue 摘要
-# 与 intraday 同理：GitHub 定时任务偶发丢弃，故 20:00/20:15/20:30 UTC 三个冗余窗口；
-# 由 cloud_engine.py 内的 last_close_run 幂等守卫保证只有一个窗口真正记账。
+# 夏/冬令时收盘后冗余窗口（UTC 20:15/30/45、21:15/30/45）。
+# 引擎按纽约时间及交易日历检查实际收盘，并要求当日收盘K线。
+# 避免提前记账；last_close_run 保证重复窗口不会重复记账。
 on:
   schedule:
-    - cron: "0,15,30 20 * * 1-5"
+    - cron: "15,30,45 20,21 * * 1-5"
   workflow_dispatch:
 
 permissions:

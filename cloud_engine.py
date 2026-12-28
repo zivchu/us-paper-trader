@@ -10,7 +10,7 @@
 数据源（全部免费、无需 key、服务器直连友好）：
   主源 腾讯行情：qt.gtimg.cn（实时报价，GBK）+ web.ifzq.gtimg.cn（日K JSON）
   副源 CNBC webservice / Nasdaq API（报价交叉验证）
-幂等：state["last_intraday_run"] / state["last_close_run"]（按美股交易日，UTC-4）
+幂等：state["last_intraday_run"] / state["last_close_run"]（按纽约当地交易日）
 与本地 AI Agent 的分工：本引擎是唯一自动执行者；本地 WorkBuddy 任务只做状态同步与深度叙事报告。
 """
 import base64
@@ -18,6 +18,7 @@ import csv
 import datetime
 import io
 import json
+import math
 import os
 import sys
 import urllib.error
@@ -27,6 +28,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 import paper  # 复用状态管理与 HTML 报告渲染
+from market_calendar import NY, session_close, sessions_between
 
 TENCENT_QUOTE = "https://qt.gtimg.cn/q={symbols}"           # usAMD,usSPY 逗号分隔
 TENCENT_KLINE = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={symbol},day,,,{n},qfq"
@@ -37,10 +39,10 @@ SA_HIST_ETF = "https://stockanalysis.com/api/symbol/e/{sym}/history?range=6M&per
 # 收盘记账工作流内容：用于引擎自愈（Actions 内 GITHUB_TOKEN 可能具备 workflow 写权限，
 # 而外部 PAT 缺少 workflow 作用域时对 .github/workflows/ 一律 404）
 CLOSE_WORKFLOW_YML = """name: close-accounting
-# 北京时间 次日 06:30（= UTC 22:30）周一至五，美股收盘后：记账 + 归因 + 收益报告 + Issue 摘要
+# 夏/冬令时收盘后冗余窗口；引擎按纽约时间检查实际收盘。
 on:
   schedule:
-    - cron: "30 22 * * 1-5"
+    - cron: "15,30,45 20,21 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -86,9 +88,13 @@ def fetch(url, timeout=25, encoding="utf-8"):
         return r.read().decode(encoding, "replace")
 
 
+def ny_now():
+    return datetime.datetime.now(NY)
+
+
 def us_today():
-    """美股当前交易日（按夏令时 UTC-4 估算；冬令时差 1 小时对本系统无实质影响）"""
-    return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=4)).date().isoformat()
+    """美股日期以纽约当地时间为准，自动处理夏/冬令时。"""
+    return ny_now().date().isoformat()
 
 
 def get_quotes(symbols):
@@ -285,16 +291,7 @@ def last_buy_date(sym):
 
 
 def weekdays_between(d1, d2):
-    a = datetime.date.fromisoformat(d1)
-    b = datetime.date.fromisoformat(d2)
-    if b <= a:
-        return 0
-    n, cur = 0, a
-    while cur < b:
-        cur += datetime.timedelta(days=1)
-        if cur.weekday() < 5:
-            n += 1
-    return n
+    return sessions_between(d1, d2)
 
 
 # ---------- 主流程 ----------
@@ -442,21 +439,30 @@ def ensure_close_workflow():
 
 
 def is_trading_day(us_date):
-    """非交易日保护：休市/节假日直接跳过，避免用陈旧价记账、误触发自动迭代。
-    判定：stockanalysis 有当日 bar，或腾讯快照价相对前收发生变动（说明当日确有成交）。"""
+    """先查独立交易日历，休市不向行情源请求；未知年份明确报错。"""
+    return session_close(us_date) is not None
+
+
+def current_quote(q, us_date):
+    """腾讯美股字段 datetime 是美东本地时间（如 2026-12-24 13:00:01）。
+    价格等于昨收也可为有效当日报价；缺失/过期/异常价格一律拒绝。
+    """
     try:
-        b = get_daily("SPY", 5)
-        if b and b[-1]["date"] >= us_date:
-            return True
-    except Exception as e:
-        print("[cloud] 交易日判定：SPY 日K拉取失败 %s" % e)
-    try:
-        q = get_quotes(["SPY"]).get("SPY")
-        if q and abs(q["price"] - q["prev_close"]) > 1e-6:
-            return True
-    except Exception as e:
-        print("[cloud] 交易日判定：SPY 报价拉取失败 %s" % e)
-    return False
+        quoted_at = datetime.datetime.strptime(q["datetime"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=NY)
+        return (quoted_at.date().isoformat() == us_date
+                and quoted_at <= ny_now()
+                and math.isfinite(q["price"]) and q["price"] > 0)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def close_bar(bars, us_date):
+    """只接受目标交易日有效价格；绝不把最新但非同日的 K 线当收盘。"""
+    for b in reversed(bars):
+        if b["date"] == us_date:
+            price = b["close"]
+            return b if math.isfinite(price) and price > 0 else None
+    return None
 
 
 def diagnose(daily_ret, spy_ret, today_sells_up):
@@ -474,47 +480,47 @@ def diagnose(daily_ret, spy_ret, today_sells_up):
 
 
 def do_close(cfg, us_date, dry, backfill=False):
+    if not is_trading_day(us_date):
+        print("[cloud] %s 非美股交易日，跳过记账" % us_date)
+        return
+    if ny_now() < session_close(us_date):
+        print("[cloud] %s 核心交易尚未收盘，等待后续窗口" % us_date)
+        return
     st = load_state()
     if st.get("last_close_run") == us_date and not backfill:
         print("[cloud] 今日已记账（last_close_run=%s），跳过" % us_date)
         return
-    if not backfill and not is_trading_day(us_date):
-        print("[cloud] %s 非美股交易日（无当日成交），跳过记账" % us_date)
-        return
-    symbols = list(st.get("positions", {}).keys()) + ["SPY", "QQQ"]
+    symbols = list(dict.fromkeys(list(st.get("positions", {})) + ["SPY", "QQQ"]))
     bars_map = {}
     close_px = {}
     for s in symbols:
         try:
             bars = get_daily(s)
             bars_map[s] = bars
-            # 严格取「该日期」的收盘 K 线，补记历史时不会被当日未完成 bar 污染
-            done = [x for x in bars if x["date"] <= us_date]
-            if done and done[-1]["date"] == us_date:
-                close_px[s] = done[-1]["close"]
+            bar = close_bar(bars, us_date)
+            if bar is not None:
+                close_px[s] = bar["close"]
         except Exception as e:
             print("[cloud] %s 日K拉取失败: %s" % (s, e))
-    missing = [s for s in st.get("positions", {}) if s not in close_px]
-    if missing and not backfill:
-        quotes = get_quotes(missing)
-        for s in missing:
-            if s in quotes:
-                close_px[s] = quotes[s]["price"]
-    if backfill and missing:
-        print("[cloud] 补记 %s：缺 %s 的当日 K 线，放弃该日记账（宁缺勿错）" % (us_date, ",".join(missing)))
+    # 只在全部持仓及基准有当日收盘 K 线时记账；不再以即时快照补收盘。
+    missing = [s for s in list(st.get("positions", {})) + ["SPY"] if s not in close_px]
+    if missing:
+        print("[cloud] %s 缺当日收盘K线: %s；跳过记账，等待后续窗口" % (us_date, ",".join(missing)))
         return
     held_px = {s: p for s, p in close_px.items() if s in st.get("positions", {})}
-    if st.get("positions") and not held_px:
-        print("[cloud] 无持仓收盘价，本次不记账")
-        return
 
     hist_before = paper.read_csv_rows(paper.HIST_P)
     prev_rows = sorted([r for r in hist_before if r["date"] < us_date], key=lambda x: x["date"])
     prev_eq = float(prev_rows[-1]["equity_usd"]) if prev_rows else st["cash_usd"]
-    spy_ret = None
-    b = [x for x in bars_map.get("SPY", []) if x["date"] <= us_date]
-    if len(b) >= 2:
-        spy_ret = (b[-1]["close"] / b[-2]["close"] - 1.0) * 100.0
+    # SPY 必须有上一实际交易日的收盘，不能将两个陈旧K线的差当作今日涨跌。
+    prev_date = datetime.date.fromisoformat(us_date) - datetime.timedelta(days=1)
+    while not is_trading_day(prev_date.isoformat()):
+        prev_date -= datetime.timedelta(days=1)
+    prev_spy = close_bar(bars_map["SPY"], prev_date.isoformat())
+    if prev_spy is None:
+        print("[cloud] 缺上一交易日 SPY 收盘，跳过记账")
+        return
+    spy_ret = (close_px["SPY"] / prev_spy["close"] - 1.0) * 100.0
     est_eq = st["cash_usd"] + sum(st["positions"][s]["qty"] * p for s, p in held_px.items())
     daily_ret = (est_eq / prev_eq - 1.0) * 100.0 if prev_eq else 0.0
     cat, diag = diagnose(daily_ret, spy_ret, False)
@@ -554,7 +560,7 @@ def do_close(cfg, us_date, dry, backfill=False):
     for s in cfg["universe"][:20]:
         try:
             b = [x for x in (bars_map.get(s) or get_daily(s, 5)) if x["date"] <= us_date]
-            if len(b) >= 2:
+            if len(b) >= 2 and b[-1]["date"] == us_date and b[-2]["date"] == prev_date.isoformat():
                 uni_ret.append((b[-1]["close"] / b[-2]["close"] - 1.0) * 100.0)
         except Exception:
             continue
@@ -569,9 +575,9 @@ def do_close(cfg, us_date, dry, backfill=False):
     if st.get("kill_switch") and st.get("positions") and not backfill:
         quotes = get_quotes(list(st["positions"].keys()))
         for s, pos in list(st["positions"].items()):
-            if s in quotes and not dry:
+            if current_quote(quotes.get(s) or {}, us_date) and not dry:
                 paper.cmd_sell(cfg, s, pos["qty"], quotes[s]["price"], "KILL-SWITCH：净值回撤超阈值，强制清仓")
-        killed = True
+        killed = not dry and not load_state().get("positions")
 
     st = load_state()
     hist = paper.read_csv_rows(paper.HIST_P)
@@ -630,7 +636,8 @@ def pending_close_dates(us_date, limit=5):
         print("[cloud] 补记检测：SPY 日K失败 %s" % e)
         return []
     out = [b["date"] for b in bars
-           if start <= b["date"] < us_date and b["date"] not in done]
+           if start <= b["date"] < us_date and b["date"] not in done
+           and is_trading_day(b["date"])]
     return out[-limit:]
 
 
@@ -656,8 +663,6 @@ def do_intraday(cfg, us_date, dry):
     if not is_trading_day(us_date):
         print("[cloud] %s 非美股交易日（无当日成交），跳过盘中交易" % us_date)
         return
-    ensure_close_workflow()
-    backfill_pending_close(cfg, us_date, dry)
     universe = list(dict.fromkeys(cfg["universe"] + list(st.get("positions", {}).keys()) + ["SPY", "QQQ"]))
     quotes = {}
     for i in range(0, len(universe), 10):
@@ -665,9 +670,13 @@ def do_intraday(cfg, us_date, dry):
             quotes.update(get_quotes(universe[i:i + 10]))
         except Exception as e:
             print("[cloud] 批量报价失败: %s" % e)
-    if not quotes:
-        print("[cloud] 全部报价源失败，本次不动作")
+    quotes = {s: q for s, q in quotes.items() if current_quote(q, us_date)}
+    if "SPY" not in quotes:
+        print("[cloud] 无有效当日 SPY 报价，跳过交易及状态更新")
         return
+    if not dry:
+        ensure_close_workflow()
+    backfill_pending_close(cfg, us_date, dry)
     bars_map = {}
     for s in universe:
         try:
