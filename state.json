@@ -5,19 +5,19 @@
       "qty": 10.3363,
       "avg_cost": 24.5723,
       "entry_date": "2026-12-28",
-      "high_since_entry": 24.56
+      "high_since_entry": 24.5723
     },
     "PLTR": {
       "qty": 1.2274,
       "avg_cost": 206.9234,
       "entry_date": "2026-12-28",
-      "high_since_entry": 206.82
+      "high_since_entry": 208.53
     },
     "AVGO": {
       "qty": 0.6282,
       "avg_cost": 404.3221,
       "entry_date": "2026-12-28",
-      "high_since_entry": 404.12
+      "high_since_entry": 404.3221
     }
   },
   "realized_pnl_usd": -96.21,
@@ -26,6 +26,6 @@
   "kill_switch": false,
   "created_at": "2026-09-17 22:26:48",
   "last_close_run": "2026-12-28",
-  "last_intraday_run": "2026-12-28",
+  "last_intraday_run": "2026-12-29",
   "consecutive_miss": 140
 }
