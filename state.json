@@ -1,17 +1,11 @@
 {
-  "cash_usd": 931.27,
+  "cash_usd": 1167.85,
   "positions": {
-    "FNGU": {
-      "qty": 10.3363,
-      "avg_cost": 24.5723,
-      "entry_date": "2026-12-28",
-      "high_since_entry": 24.5723
-    },
     "PLTR": {
       "qty": 1.2274,
       "avg_cost": 206.9234,
       "entry_date": "2026-12-28",
-      "high_since_entry": 208.53
+      "high_since_entry": 211.85
     },
     "AVGO": {
       "qty": 0.6282,
@@ -20,12 +14,12 @@
       "high_since_entry": 404.3221
     }
   },
-  "realized_pnl_usd": -96.21,
+  "realized_pnl_usd": -113.61,
   "peak_equity_usd": 1919.72,
   "strategy_version": 2,
   "kill_switch": false,
   "created_at": "2026-09-17 22:26:48",
   "last_close_run": "2026-12-29",
-  "last_intraday_run": "2026-12-29",
+  "last_intraday_run": "2026-12-30",
   "consecutive_miss": 141
 }
